@@ -421,10 +421,11 @@ class SolicitudController extends Controller
                 $filename = uniqid() . '_' . $optimization['name'];
 
                 if ($optimization['is_optimized']) {
-                    $path = Storage::disk($this->disk)->putFileAs($folder, new \Illuminate\Http\File($optimization['path']), $filename);
+                    $path = Storage::disk($this->disk)->putFileAs($folder, new \Illuminate\Http\File($optimization['path']), $optimization['name']);
                     @unlink($optimization['path']);
                 } else {
-                    $filename = uniqid() . '_' . $file->getClientOriginalName();
+                    $ext = strtolower($file->extension() ?: 'bin');
+                    $filename = \Illuminate\Support\Str::uuid()->toString() . '.' . $ext;
                     $path = $file->storeAs($folder, $filename, $this->disk);
                 }
 
@@ -703,10 +704,11 @@ class SolicitudController extends Controller
         $filename = uniqid() . '_' . $optimization['name'];
 
         if ($optimization['is_optimized']) {
-            $path = Storage::disk($this->disk)->putFileAs($folder, new \Illuminate\Http\File($optimization['path']), $filename);
+            $path = Storage::disk($this->disk)->putFileAs($folder, new \Illuminate\Http\File($optimization['path']), $optimization['name']);
             @unlink($optimization['path']);
         } else {
-            $filename = uniqid() . '_' . $file->getClientOriginalName();
+            $ext = strtolower($file->extension() ?: 'bin');
+            $filename = \Illuminate\Support\Str::uuid()->toString() . '.' . $ext;
             $path = $file->storeAs($folder, $filename, $this->disk);
         }
 
@@ -993,7 +995,7 @@ class SolicitudController extends Controller
                     ->unique()
                     ->implode(', ');
 
-                fputcsv($file, [
+                $row = [
                     $sol->id,
                     $sol->created_at ? $sol->created_at->format('d/m/Y H:i') : 'N/A',
                     $fechaTermino ? $fechaTermino->format('d/m/Y H:i') : 'N/A',
@@ -1008,7 +1010,14 @@ class SolicitudController extends Controller
                     $sol->categoriaGeneral->nombre ?? 'N/A',
                     $sol->subcategoria->nombre ?? 'N/A',
                     $sol->descripcion
-                ]);
+                ];
+                $safeRow = array_map(function ($value) {
+                    if (is_string($value) && $value !== '' && in_array($value[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+                        return "'" . $value;
+                    }
+                    return $value;
+                }, $row);
+                fputcsv($file, $safeRow);
             }
             fclose($file);
         };
@@ -1108,7 +1117,7 @@ class SolicitudController extends Controller
                     ->unique()
                     ->implode(', ');
 
-                fputcsv($file, [
+                $row = [
                     $sol->id,
                     $sol->created_at ? $sol->created_at->format('d/m/Y H:i') : 'N/A',
                     $fechaTermino ? $fechaTermino->format('d/m/Y H:i') : 'N/A',
@@ -1123,7 +1132,14 @@ class SolicitudController extends Controller
                     $sol->categoriaGeneral->nombre ?? 'N/A',
                     $sol->subcategoria->nombre ?? 'N/A',
                     $sol->descripcion
-                ]);
+                ];
+                $safeRow = array_map(function ($value) {
+                    if (is_string($value) && $value !== '' && in_array($value[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+                        return "'" . $value;
+                    }
+                    return $value;
+                }, $row);
+                fputcsv($file, $safeRow);
             }
             fclose($file);
         };

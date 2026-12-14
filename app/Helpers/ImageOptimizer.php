@@ -4,6 +4,7 @@ namespace App\Helpers;
 
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Str;
 
 class ImageOptimizer
 {
@@ -81,24 +82,22 @@ class ImageOptimizer
         // Redimensionar e interpolar
         \imagecopyresampled($dst, $src, 0, 0, 0, 0, $newWidth, $newHeight, $width, $height);
 
-        // Generar nombre único terminado en .webp
-        $sanitizedName = \preg_replace('/[^A-Za-z0-9_\-]/', '', \pathinfo($originalName, PATHINFO_FILENAME));
-        $filename = $sanitizedName . '.webp';
-        
+        // Generar nombre único terminado en .webp (sin depender del nombre original del cliente)
+        $filename = Str::uuid()->toString() . '.webp';
+
         // Crear directorio temporal si no existe
         $tempDir = storage_path('app/temp_optimized');
         if (!File::exists($tempDir)) {
             File::makeDirectory($tempDir, 0755, true);
         }
-        
-        $optimizedPath = $tempDir . '/' . uniqid() . '_' . $filename;
-        
+
+        $optimizedPath = $tempDir . '/' . $filename;
+
         // Guardar como WebP optimizado
         \imagewebp($dst, $optimizedPath, $quality);
 
-        // Liberar memoria
-        \imagedestroy($src);
-        \imagedestroy($dst);
+        // Liberar memoria (compatible con PHP 8.5)
+        unset($src, $dst);
 
         return ['path' => $optimizedPath, 'name' => $filename, 'is_optimized' => true];
     }

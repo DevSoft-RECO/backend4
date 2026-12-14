@@ -12,13 +12,39 @@ use Illuminate\Support\Facades\Log;
 
 class InternalBackupController extends Controller
 {
+    private function getBackupToken(): ?string
+    {
+        $token = config('backups.token');
+
+        return is_string($token) && $token !== '' ? $token : null;
+    }
+
+    private function sanitizeBackupFilename(mixed $filename): ?string
+    {
+        if (!is_string($filename) || $filename === '') {
+            return null;
+        }
+
+        $safeName = basename($filename);
+        if ($safeName !== $filename || !preg_match('/^[a-zA-Z0-9._-]+\.sql(\.gz)?$/', $safeName)) {
+            return null;
+        }
+
+        return $safeName;
+    }
+
     /**
      * Inicia el proceso de backup en segundo plano.
      * POST /api/internal/backup
      */
     public function generate(Request $request)
     {
-        $token = config('backups.token');
+        $token = $this->getBackupToken();
+        if (!$token) {
+            Log::error('Backup Hija: BACKUP_MADRE_TOKEN no está configurado.');
+            return response()->json(['error' => 'Configuración de respaldos incompleta.'], 500);
+        }
+
         $signature = $request->header('X-Signature');
         $timestamp = $request->header('X-Timestamp');
 
@@ -27,12 +53,16 @@ class InternalBackupController extends Controller
             return response()->json(['error' => 'Petición expirada.'], 403);
         }
 
+        $callbackUrl = (string) $request->input('callback_url', '');
+        $userId = (int) $request->input('user_id', 0);
+        $appKey = (string) $request->input('app_key', '');
+
         // 2. Validar firma HMAC-SHA256
         $payload = json_encode([
             'timestamp' => (int)$timestamp,
-            'callback_url' => $request->input('callback_url'),
-            'user_id' => (int)$request->input('user_id'),
-            'app_key' => $request->input('app_key'),
+            'callback_url' => $callbackUrl,
+            'user_id' => $userId,
+            'app_key' => $appKey,
         ]);
 
         $expectedSignature = hash_hmac('sha256', $timestamp . $payload, $token);
@@ -42,40 +72,52 @@ class InternalBackupController extends Controller
             return response()->json(['error' => 'No autorizado. Firma no coincide.'], 401);
         }
 
-        // 3. Preparar nombre de archivo
-        $isWindows = strtoupper(substr(PHP_OS, 0, 3)) === 'WIN';
-        $extension = $isWindows ? '.sql' : '.sql.gz'; // Laragon puede no tener gzip por defecto
-        $filename = 'backup_' . $request->input('app_key') . '_' . date('Ymd_His') . $extension;
+        // 3. Sanitizar parámetros antes de construir rutas o comandos OS
+        if (!preg_match('/^[a-zA-Z0-9_-]{1,64}$/', $appKey)) {
+            return response()->json(['error' => 'Identificador de aplicación inválido.'], 422);
+        }
 
-        // Crear carpeta de respaldo si no existe
+        $parsedCallback = parse_url($callbackUrl);
+        if (
+            !filter_var($callbackUrl, FILTER_VALIDATE_URL) ||
+            !in_array(strtolower((string) ($parsedCallback['scheme'] ?? '')), ['http', 'https'], true)
+        ) {
+            return response()->json(['error' => 'URL de callback inválida.'], 422);
+        }
+
+        // 4. Preparar nombre de archivo
+        $isWindows = strtoupper(substr(PHP_OS, 0, 3)) === 'WIN';
+        $extension = $isWindows ? '.sql' : '.sql.gz';
+        $filename = 'backup_' . $appKey . '_' . date('Ymd_His') . $extension;
+
         $backupDir = storage_path('app/backups');
         if (!file_exists($backupDir)) {
             mkdir($backupDir, 0755, true);
         }
 
-        // Limpieza de respaldos huérfanos anteriores (más de 1 hora de antigüedad)
         foreach (glob($backupDir . '/*') as $file) {
             if (is_file($file) && (time() - filemtime($file) > 3600)) {
                 @unlink($file);
             }
         }
 
-        // 4. Lanzar el Artisan Command en background (independiente del SO)
-        $callbackUrl = $request->input('callback_url');
-        $userId = $request->input('user_id');
-        $appKey = $request->input('app_key');
+        // 5. Lanzar el Artisan Command en background con argumentos escapados
+        $artisanPath = escapeshellarg(base_path('artisan'));
+        $fileArg = escapeshellarg($filename);
+        $callbackArg = escapeshellarg($callbackUrl);
+        $userArg = escapeshellarg((string) $userId);
+        $appArg = escapeshellarg($appKey);
 
         if ($isWindows) {
-            // En Windows (Laragon / Desarrollo)
             $phpBinary = PHP_BINARY;
             if (str_contains($phpBinary, 'php-cgi.exe')) {
                 $phpBinary = str_replace('php-cgi.exe', 'php.exe', $phpBinary);
             }
-            $artisanCmd = $phpBinary . " \"" . base_path('artisan') . "\" db:backup-worker --file=\"{$filename}\" --callback=\"{$callbackUrl}\" --user={$userId} --app=\"{$appKey}\"";
+            $phpArg = escapeshellarg($phpBinary);
+            $artisanCmd = "{$phpArg} {$artisanPath} db:backup-worker --file={$fileArg} --callback={$callbackArg} --user={$userArg} --app={$appArg}";
             pclose(popen("start /B {$artisanCmd}", "r"));
         } else {
-            // En Linux / Ubuntu (Producción)
-            $artisanCmd = "php \"" . base_path('artisan') . "\" db:backup-worker --file=\"{$filename}\" --callback=\"{$callbackUrl}\" --user={$userId} --app=\"{$appKey}\"";
+            $artisanCmd = "php {$artisanPath} db:backup-worker --file={$fileArg} --callback={$callbackArg} --user={$userArg} --app={$appArg}";
             exec("{$artisanCmd} > /dev/null 2>&1 &");
         }
 
@@ -88,24 +130,26 @@ class InternalBackupController extends Controller
     }
 
     /**
-     * Endpoint para descargar el archivo y auto-destruirlo.
+     * Endpoint para descargar el archivo.
      * GET /api/internal/download-backup
      */
     public function download(Request $request)
     {
-        $token = config('backups.token');
-        $filename = $request->query('file');
+        $token = $this->getBackupToken();
+        if (!$token) {
+            return response()->json(['error' => 'Configuración de respaldos incompleta.'], 500);
+        }
+
+        $rawFilename = $request->query('file');
         $timestamp = $request->query('timestamp');
         $signature = $request->query('signature');
 
-        // 1. Validar expiración (máximo 15 minutos para iniciar la descarga)
         if (abs(time() - (int)$timestamp) > 900) {
             return response()->json(['error' => 'El enlace de descarga ha expirado.'], 403);
         }
 
-        // 2. Validar firma HMAC-SHA256 de descarga
         $payload = json_encode([
-            'file' => $filename,
+            'file' => $rawFilename,
             'timestamp' => (int)$timestamp
         ]);
 
@@ -116,6 +160,11 @@ class InternalBackupController extends Controller
             return response()->json(['error' => 'Firma de descarga inválida.'], 401);
         }
 
+        $filename = $this->sanitizeBackupFilename($rawFilename);
+        if (!$filename) {
+            return response()->json(['error' => 'Nombre de archivo inválido.'], 400);
+        }
+
         $filePath = storage_path('app/backups') . DIRECTORY_SEPARATOR . $filename;
 
         if (!file_exists($filePath)) {
@@ -123,15 +172,13 @@ class InternalBackupController extends Controller
             return response()->json(['error' => 'El archivo solicitado ya no existe o ya fue descargado.'], 404);
         }
 
-        Log::info("Backup Hija: Sirviendo descarga de {$filename} y ejecutando auto-destrucción.");
+        Log::info("Backup Hija: Sirviendo descarga de {$filename}.");
 
-        // Limpiar el búfer de salida para evitar que espacios en blanco u otros datos corrompan el archivo binario
         if (ob_get_level()) {
             ob_end_clean();
         }
 
-        // 3. Servir el archivo. La eliminación la controlará la Madre explícitamente o por el auto-cleaner de 1 hora.
-        return response()->download($filePath, null, [
+        return response()->download($filePath, $filename, [
             'X-Accel-Buffering' => 'no'
         ]);
     }
@@ -142,18 +189,21 @@ class InternalBackupController extends Controller
      */
     public function deleteFile(Request $request)
     {
-        $token = config('backups.token');
+        $token = $this->getBackupToken();
+        if (!$token) {
+            return response()->json(['error' => 'Configuración de respaldos incompleta.'], 500);
+        }
+
         $signature = $request->header('X-Signature');
         $timestamp = $request->header('X-Timestamp');
+        $rawFilename = $request->input('file');
 
-        // 1. Validar expiración (máximo 5 minutos)
         if (abs(time() - (int)$timestamp) > 300) {
             return response()->json(['error' => 'Petición expirada.'], 403);
         }
 
-        // 2. Validar firma HMAC-SHA256
         $payload = json_encode([
-            'file' => $request->input('file'),
+            'file' => $rawFilename,
             'timestamp' => (int)$timestamp
         ]);
 
@@ -164,7 +214,11 @@ class InternalBackupController extends Controller
             return response()->json(['error' => 'No autorizado. Firma no coincide.'], 401);
         }
 
-        $filename = $request->input('file');
+        $filename = $this->sanitizeBackupFilename($rawFilename);
+        if (!$filename) {
+            return response()->json(['error' => 'Nombre de archivo inválido.'], 400);
+        }
+
         $filePath = storage_path('app/backups') . DIRECTORY_SEPARATOR . $filename;
 
         if (file_exists($filePath)) {

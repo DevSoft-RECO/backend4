@@ -24,12 +24,12 @@ class SmsController extends Controller
             $telefono = '502' . $telefono;
         }
 
-        // 2. Configuración API desde variables de entorno
-        $tigoUser    = env('TIGO_USER');
-        $tigoPass    = env('TIGO_PASSWORD');
-        $apiKey      = env('TIGO_API_KEY');
-        $apiSecret   = env('TIGO_API_SECRET');
-        $orgId       = env('TIGO_ORG_ID');
+        // 2. Configuración API desde config/services.php (compatible con config:cache)
+        $tigoUser    = config('services.tigo.user');
+        $tigoPass    = config('services.tigo.password');
+        $apiKey      = config('services.tigo.api_key');
+        $apiSecret   = config('services.tigo.api_secret');
+        $orgId       = config('services.tigo.org_id');
 
         // Validar que las credenciales existan
         $v = [
