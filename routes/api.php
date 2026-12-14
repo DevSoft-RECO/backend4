@@ -14,6 +14,10 @@ use App\Http\Controllers\MisSolicitudesController;
 use App\Http\Controllers\BandejaAdminController;
 use App\Http\Controllers\Auth\SSOController;
 
+// Rutas SSO con Cookies HttpOnly (canje PKCE S2S y cierre de sesión)
+Route::post('/sso/exchange', [SSOController::class, 'exchange']);
+Route::post('/sso/logout', [SSOController::class, 'logout']);
+
 Route::middleware('sso')->prefix('solicitudes')->group(function () {
     // Categorias Generales
     Route::get('/categorias-generales', [App\Http\Controllers\SolicitudCategoriaGeneralController::class, 'index']);
@@ -59,9 +63,12 @@ Route::middleware('sso')->prefix('audit')->group(function () {
 
 // Usuarios (Proxy a App Madre) - Fuera del prefijo 'solicitudes' pero protegido por SSO
 Route::middleware('sso')->get('/usuarios', [\App\Http\Controllers\UsuarioController::class, 'index']);
-Route::middleware('sso')->get('/usuarios', [\App\Http\Controllers\UsuarioController::class, 'index']);
 Route::middleware('sso')->get('/puestos', [PuestoController::class, 'index']);
 Route::middleware('sso')->get('/me', [SSOController::class, 'me']);
+
+// Proxies S2S hacia App Madre (Sockets Reverb y Heartbeat de Inactividad)
+Route::middleware('sso')->post('/broadcasting/auth', [SSOController::class, 'broadcastingAuth']);
+Route::middleware('sso')->post('/sso/heartbeat', [SSOController::class, 'heartbeat']);
 
 // Asegúrate de que el middleware 'sso' esté registrado en bootstrap/app.php
 Route::middleware('sso')->group(function () {

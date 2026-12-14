@@ -11,7 +11,8 @@ class PuestoSyncController extends Controller
 {
     public function sync(Request $request)
     {
-        $token = $request->bearerToken();
+        $ssoCookieName = (string) config('services.app_madre.sso_cookie', 'tickets_sso_token');
+        $token = $request->cookie($ssoCookieName) ?? $request->bearerToken();
 
         if (!$token) {
             return response()->json(['message' => 'Token no proporcionado.'], 401);

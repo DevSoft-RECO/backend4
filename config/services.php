@@ -37,6 +37,10 @@ return [
 
     'app_madre' => [
         'url' => env('APP_MADRE_URL'),
+        'client_id' => env('APP_MADRE_CLIENT_ID'),
+        'redirect_uri' => env('APP_MADRE_REDIRECT_URI'),
+        'sso_cookie' => env('SSO_COOKIE_PREFIX', 'tickets_') . 'sso_token',
+        'xsrf_cookie' => env('SSO_COOKIE_PREFIX', 'tickets_') . 'xsrf_token',
     ],
 
     'app_frontend' => [
@@ -44,8 +48,16 @@ return [
     ],
 
     'mother' => [
-        'api_url' => env('SSO_MOTHER_API_URL', 'http://localhost:8000'),
-        'service_token' => env('SSO_SERVICE_TOKEN', 'token_secreto_yamankutx_notificaciones'),
+        'api_url' => env('SSO_MOTHER_API_URL', env('APP_MADRE_URL')),
+        'service_token' => env('SSO_SERVICE_TOKEN'),
+    ],
+
+    'tigo' => [
+        'user' => env('TIGO_USER'),
+        'password' => env('TIGO_PASSWORD'),
+        'api_key' => env('TIGO_API_KEY'),
+        'api_secret' => env('TIGO_API_SECRET'),
+        'org_id' => env('TIGO_ORG_ID'),
     ],
 
 ];
